@@ -31,6 +31,7 @@ import io.netty.handler.codec.http.multipart.HttpPostRequestDecoder.MultiPartSta
 import io.netty.handler.codec.http.multipart.HttpPostRequestDecoder.NotEnoughDataDecoderException;
 import io.netty.util.CharsetUtil;
 import io.netty.util.internal.InternalThreadLocalMap;
+import io.netty.util.internal.PlatformDependent;
 import io.netty.util.internal.StringUtil;
 
 import java.io.IOException;
@@ -219,12 +220,17 @@ public class HttpPostMultipartRequestDecoder implements InterfaceHttpPostRequest
         // Fill default values
 
         setMultipart(this.request.headers().get(HttpHeaderNames.CONTENT_TYPE));
-        if (request instanceof HttpContent) {
-            // Offer automatically if the given request is als type of HttpContent
-            // See #1089
-            offer((HttpContent) request);
-        } else {
-            parseBody();
+        try {
+            if (request instanceof HttpContent) {
+                // Offer automatically if the given request is als type of HttpContent
+                // See #1089
+                offer((HttpContent) request);
+            } else {
+                parseBody();
+            }
+        } catch (Throwable e) {
+            destroy();
+            PlatformDependent.throwException(e);
         }
     }
 
@@ -786,6 +792,7 @@ public class HttpPostMultipartRequestDecoder implements InterfaceHttpPostRequest
                 if (HttpHeaderValues.MULTIPART_MIXED.contentEqualsIgnoreCase(contents[1])) {
                     if (currentStatus == MultiPartStatus.DISPOSITION) {
                         String values = StringUtil.substringAfter(contents[2], '=');
+                        HttpPostRequestDecoder.checkBoundaryLength(values);
                         multipartMixedBoundary = "--" + values;
                         currentStatus = MultiPartStatus.MIXEDDELIMITER;
                         return decodeMultipart(MultiPartStatus.MIXEDDELIMITER);
@@ -1160,42 +1167,77 @@ public class HttpPostMultipartRequestDecoder implements InterfaceHttpPostRequest
      * @throws NotEnoughDataDecoderException
      *             Need more chunks while relative position with readerIndex is 0
      */
-    private static int findDelimiter(ByteBuf undecodedChunk, String delimiter, int offset) {
+    static int findDelimiter(ByteBuf undecodedChunk, String delimiter, int offset) {
         final int startReaderIndex = undecodedChunk.readerIndex();
         final int delimeterLength = delimiter.length();
         final int toRead = undecodedChunk.readableBytes();
-        int newOffset = offset;
-        boolean delimiterNotFound = true;
-        while (delimiterNotFound && newOffset + delimeterLength <= toRead) {
-            int posFirstChar = undecodedChunk
-                .bytesBefore(startReaderIndex + newOffset, toRead - newOffset,
-                             (byte) delimiter.codePointAt(0));
-            if (posFirstChar == -1) {
-                newOffset = toRead;
-                return -newOffset;
-            }
-            newOffset = posFirstChar + newOffset;
-            if (newOffset + delimeterLength > toRead) {
-                return -newOffset;
-            }
-            // assume will found it
-            delimiterNotFound = false;
-            for (int index = 1; index < delimeterLength; index++) {
-                if (undecodedChunk.getByte(startReaderIndex + newOffset + index) != delimiter.codePointAt(index)) {
-                    // ignore first found offset and redo search from next char
-                    newOffset++;
-                    delimiterNotFound = true;
-                    break;
-                }
-            }
-        }
-        if (delimiterNotFound || newOffset + delimeterLength > toRead) {
-            if (newOffset == 0) {
+        if (offset + delimeterLength > toRead) {
+            if (offset == 0) {
                 throw new NotEnoughDataDecoderException();
             }
-            return -newOffset;
+            return -offset;
         }
-        return newOffset;
+        final int[] pattern = new int[delimeterLength];
+        for (int i = 0; i < delimeterLength; i++) {
+            pattern[i] = delimiter.codePointAt(i);
+        }
+        // Knuth-Morris-Pratt search, so that the search is linear in the buffer length even for adversarial input
+        // (e.g. a long delimiter consisting mostly of the same byte).
+        final int[] failure = kmpFailureFunction(pattern);
+        int matched = 0;
+        int newOffset = offset;
+        while (newOffset < toRead) {
+            if (matched == 0) {
+                // Find first position: delimiter
+                int posFirstChar = undecodedChunk
+                    .bytesBefore(startReaderIndex + newOffset, toRead - newOffset, (byte) pattern[0]);
+                if (posFirstChar == -1) {
+                    break;
+                }
+                newOffset += posFirstChar;
+            }
+            byte b = undecodedChunk.getByte(startReaderIndex + newOffset++);
+            while (matched > 0 && b != pattern[matched]) {
+                matched = failure[matched - 1];
+            }
+            if (b == pattern[matched]) {
+                matched++;
+            }
+            if (matched == delimeterLength) {
+                return newOffset - delimeterLength;
+            }
+        }
+        // Delimiter not found: return the same new offset as the previous naive search did, i.e. the first
+        // position at which the delimiter no longer fits if its first char is just before it (that candidate
+        // was rejected), else the first occurrence of the first char from that position on, else toRead.
+        final int noFit = toRead - delimeterLength + 1;
+        if (undecodedChunk.getByte(startReaderIndex + noFit - 1) == (byte) pattern[0]) {
+            return -noFit;
+        }
+        int posFirstChar = undecodedChunk.bytesBefore(startReaderIndex + noFit, toRead - noFit, (byte) pattern[0]);
+        if (posFirstChar == -1) {
+            return -toRead;
+        }
+        return -(noFit + posFirstChar);
+    }
+
+    /**
+     * Compute the KMP failure function of the given pattern: {@code failure[i]} is the length of the longest proper
+     * prefix of {@code pattern[0..i]} that is also a suffix of it.
+     */
+    private static int[] kmpFailureFunction(int[] pattern) {
+        int[] failure = new int[pattern.length];
+        int k = 0;
+        for (int i = 1; i < pattern.length; i++) {
+            while (k > 0 && pattern[i] != pattern[k]) {
+                k = failure[k - 1];
+            }
+            if (pattern[i] == pattern[k]) {
+                k++;
+            }
+            failure[i] = k;
+        }
+        return failure;
     }
 
     /**
