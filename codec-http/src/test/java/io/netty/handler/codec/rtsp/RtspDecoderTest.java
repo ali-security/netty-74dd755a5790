@@ -23,6 +23,8 @@ import io.netty.handler.codec.http.FullHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.util.CharsetUtil;
+import io.netty.util.ReferenceCountUtil;
 
 import org.junit.Test;
 
@@ -67,5 +69,22 @@ public class RtspDecoderTest {
         assertNotNull(res2);
         assertTrue(res2 instanceof FullHttpResponse);
         ((FullHttpResponse) res2).release();
+    }
+
+    @Test
+    public void testControlCharAroundTokensInRequestLineIsRejected() {
+        String[] requestLines = {
+                "OPTIONS rtsp://localhost/ " + (char) 0 + "RTSP/1.0",
+                "OPTIONS rtsp://localhost/ RTSP/1.0" + (char) 0,
+        };
+        for (String requestLine : requestLines) {
+            EmbeddedChannel ch = new EmbeddedChannel(new RtspDecoder());
+            ch.writeInbound(Unpooled.copiedBuffer(requestLine + "\r\nCSeq: 1\r\n\r\n", CharsetUtil.ISO_8859_1));
+            HttpObject msg = ch.readInbound();
+            assertNotNull(msg);
+            assertTrue(requestLine, msg.decoderResult().isFailure());
+            ReferenceCountUtil.release(msg);
+            ch.finishAndReleaseAll();
+        }
     }
 }

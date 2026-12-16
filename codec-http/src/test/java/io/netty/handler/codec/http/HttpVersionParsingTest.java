@@ -1,0 +1,139 @@
+/*
+ * Copyright 2025 The Netty Project
+ *
+ * The Netty Project licenses this file to you under the Apache License,
+ * version 2.0 (the "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at:
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ */
+package io.netty.handler.codec.http;
+
+import io.netty.handler.codec.rtsp.RtspVersions;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.fail;
+
+public class HttpVersionParsingTest {
+
+    @Test
+    public void testLeadingNulInValueOfIsRejected() {
+        assertValueOfRejected((char) 0x00 + "HTTP/1.1");
+    }
+
+    @Test
+    public void testTrailingNulInValueOfIsRejected() {
+        assertValueOfRejected("HTTP/1.1" + (char) 0x00);
+    }
+
+    @Test
+    public void testLeadingControlCharInValueOfIsRejected() {
+        // CR, LF, VT and FF must all be rejected in the version token.
+        for (int control : new int[] {0x0D, 0x0A, 0x0B, 0x0C}) {
+            assertValueOfRejected((char) control + "HTTP/1.1");
+        }
+    }
+
+    @Test
+    public void testLeadingSpaceInValueOfIsRejected() {
+        // A leading space in the version token must be rejected.
+        assertValueOfRejected(" HTTP/1.1");
+    }
+
+    @Test
+    public void testLeadingNulInCustomVersionIsRejected() {
+        assertValueOfRejected((char) 0x00 + "ICAP/1.0");
+    }
+
+    @Test
+    public void testValidVersionsResolveCorrectly() {
+        assertSame(HttpVersion.HTTP_1_1, HttpVersion.valueOf("HTTP/1.1"));
+        assertSame(HttpVersion.HTTP_1_0, HttpVersion.valueOf("HTTP/1.0"));
+        assertEquals("ICAP", HttpVersion.valueOf("icap/1.0").protocolName());
+    }
+
+    @Test
+    public void testVersionNumberOverflowIsRejected() {
+        String[] versions = {
+                "H/9999999999.1",
+                "H/1.9999999999",
+                "H/2147483648.0",
+                "H/0.2147483648",
+                "H/4294967296.1",
+                "H/21474836470.1",
+        };
+        for (String text : versions) {
+            assertValueOfRejected(text);
+        }
+    }
+
+    @Test
+    public void testMaxVersionNumber() {
+        HttpVersion version = HttpVersion.valueOf("H/2147483647.0002147483647");
+        assertEquals(Integer.MAX_VALUE, version.majorVersion());
+        assertEquals(Integer.MAX_VALUE, version.minorVersion());
+        assertEquals("H/2147483647.2147483647", version.text());
+    }
+
+    @Test
+    public void testControlCharOrWhitespaceInVersionConstructorsIsRejected() {
+        String[] texts = {
+                (char) 0x00 + "HTTP/1.1",
+                "HTTP/1.1" + (char) 0x00,
+                (char) 0x1F + "ICAP/1.0",
+                "ICAP/1.0 ",
+                "\tICAP/1.0",
+        };
+        for (String text : texts) {
+            try {
+                new HttpVersion(text, true);
+                fail("Expected IllegalArgumentException for: " + text);
+            } catch (IllegalArgumentException expected) {
+                // expected
+            }
+        }
+
+        String[] protocolNames = { " HTTP", "HTTP ", (char) 0x00 + "HTTP", "HTTP" + (char) 0x00 };
+        for (String protocolName : protocolNames) {
+            try {
+                new HttpVersion(protocolName, 1, 1, true);
+                fail("Expected IllegalArgumentException for: " + protocolName);
+            } catch (IllegalArgumentException expected) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    public void testControlCharOrWhitespaceInRtspVersionIsRejected() {
+        assertSame(RtspVersions.RTSP_1_0, RtspVersions.valueOf("RTSP/1.0"));
+        assertSame(RtspVersions.RTSP_1_0, RtspVersions.valueOf("rtsp/1.0"));
+
+        String[] texts = { "", (char) 0x00 + "RTSP/1.0", "RTSP/1.0" + (char) 0x00, " RTSP/1.0", "RTSP/1.0\r" };
+        for (String text : texts) {
+            try {
+                RtspVersions.valueOf(text);
+                fail("Expected IllegalArgumentException for: " + text);
+            } catch (IllegalArgumentException expected) {
+                // expected
+            }
+        }
+    }
+
+    private static void assertValueOfRejected(String text) {
+        try {
+            HttpVersion.valueOf(text);
+            fail("Expected IllegalArgumentException for: " + text);
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
+    }
+}
