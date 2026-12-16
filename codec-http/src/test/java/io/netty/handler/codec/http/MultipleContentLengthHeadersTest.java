@@ -38,6 +38,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.core.IsInstanceOf.instanceOf;
+import static org.junit.Assert.assertNull;
 
 @RunWith(Parameterized.class)
 public class MultipleContentLengthHeadersTest {
@@ -105,6 +106,10 @@ public class MultipleContentLengthHeadersTest {
     }
 
     private String setupRequestString() {
+        return setupRequestString("HTTP/1.1");
+    }
+
+    private String setupRequestString(String version) {
         String firstValue = "1";
         String secondValue = sameValue ? firstValue : "2";
         String contentLength;
@@ -114,9 +119,28 @@ public class MultipleContentLengthHeadersTest {
             contentLength = "Content-Length: " + firstValue + "\r\n" +
                             "Content-Length: " + secondValue + "\r\n\r\n";
         }
-        return "PUT /some/path HTTP/1.1\r\n" +
+        return "PUT /some/path " + version + "\r\n" +
                contentLength +
                "ab";
+    }
+
+    @Test
+    public void testMultipleContentLengthHeadersHttp10() {
+        for (String version : new String[] { "HTTP/1.0", "HTTP/0.9" }) {
+            EmbeddedChannel channel = new EmbeddedChannel(new HttpRequestDecoder(
+                    DEFAULT_MAX_INITIAL_LINE_LENGTH,
+                    DEFAULT_MAX_HEADER_SIZE,
+                    DEFAULT_MAX_CHUNK_SIZE,
+                    DEFAULT_VALIDATE_HEADERS,
+                    DEFAULT_INITIAL_BUFFER_SIZE,
+                    false));
+            String requestStr = setupRequestString(version);
+            assertThat(channel.writeInbound(Unpooled.copiedBuffer(requestStr, CharsetUtil.US_ASCII)), is(true));
+            HttpRequest request = channel.readInbound();
+            assertInvalid(request);
+            assertNull(channel.readInbound());
+            assertThat(channel.finish(), is(false));
+        }
     }
 
     @Test

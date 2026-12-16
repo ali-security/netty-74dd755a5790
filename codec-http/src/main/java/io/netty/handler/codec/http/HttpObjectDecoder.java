@@ -721,7 +721,7 @@ public abstract class HttpObjectDecoder extends ByteToMessageDecoder {
             //   length or forwarding the message.
             boolean multipleContentLengths =
                     contentLengthFields.size() > 1 || contentLengthFields.get(0).indexOf(COMMA) >= 0;
-            if (multipleContentLengths && message.protocolVersion() == HttpVersion.HTTP_1_1) {
+            if (multipleContentLengths) {
                 if (allowDuplicateContentLengths) {
                     // Find and enforce that all Content-Length values are the same
                     String firstValue = null;
