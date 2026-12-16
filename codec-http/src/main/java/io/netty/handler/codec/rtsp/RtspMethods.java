@@ -120,7 +120,7 @@ public final class RtspMethods {
     public static HttpMethod valueOf(String name) {
         ObjectUtil.checkNotNull(name, "name");
 
-        name = name.trim().toUpperCase();
+        name = name.toUpperCase();
         if (name.isEmpty()) {
             throw new IllegalArgumentException("empty name");
         }
