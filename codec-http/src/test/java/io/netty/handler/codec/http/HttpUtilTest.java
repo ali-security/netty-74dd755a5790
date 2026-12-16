@@ -36,6 +36,28 @@ import static org.junit.Assert.fail;
 public class HttpUtilTest {
 
     @Test
+    public void requestLineTokenValidationMustRejectInvalidTokens() throws Exception {
+        String[] tokens = {
+                "http://localhost/\r\n",
+                "/r\r\n?q=1",
+                "http://localhost/\r\n?q=1",
+                "/r\r\n/?q=1",
+                "http://localhost/\r\n/?q=1",
+                "/r\r\n",
+                "http://localhost/ HTTP/1.1\r\n\r\nPOST /p HTTP/1.1\r\n\r\n",
+                "/r HTTP/1.1\r\n\r\nPOST /p HTTP/1.1\r\n\r\n",
+                "GET ",
+                " GET",
+                "HTTP/ 1.1",
+                "HTTP/\r0.9",
+                "HTTP/\n1.1",
+        };
+        for (String token : tokens) {
+            assertFalse(token, HttpUtil.isEncodingSafeStartLineToken(token));
+        }
+    }
+
+    @Test
     public void testRemoveTransferEncodingIgnoreCase() {
         HttpMessage message = new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
         message.headers().set(HttpHeaderNames.TRANSFER_ENCODING, "Chunked");
