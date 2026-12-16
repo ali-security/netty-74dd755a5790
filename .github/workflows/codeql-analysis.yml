@@ -6,18 +6,13 @@
 name: "CodeQL"
 
 on:
-  push:
-    branches: [4.1, master]
-  pull_request:
-    # The branches below must be a subset of the branches above
-    branches: [4.1, master]
-  schedule:
-    - cron: '0 13 * * 3'
+  workflow_dispatch:
 
 jobs:
   analyze:
     name: Analyze
     runs-on: ubuntu-latest
+    timeout-minutes: 50
 
     strategy:
       fail-fast: false

@@ -1,0 +1,105 @@
+# Build and test netty-codec-http on GitHub Actions.
+# Upstream 4.1.55 ships no build/test workflow (CI ran docker/docker-compose.yaml:
+# `./mvnw [-Pleak] clean install -Dio.netty.testsuite.badHost=netty.io` on JDK 8).
+# This workflow mirrors those commands, scoped to codec-http and the modules it depends on.
+name: Seal build codec-http
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Optional surefire -Dtest selector; empty runs the full codec-http suite"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    name: ${{ matrix.setup }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - setup: linux-x86_64-java8
+            java: "8"
+            profiles: ""
+            upload: true
+          - setup: linux-x86_64-java8-leak
+            java: "8"
+            profiles: "-Pleak"
+            upload: false
+          - setup: linux-x86_64-java11
+            java: "11"
+            profiles: ""
+            upload: false
+    env:
+      # Static gates (style / API-compat / XML lint) are not tests; same set netty's own `fast` profile disables.
+      GATE_SKIPS: "-Dcheckstyle.skip=true -Danimal.sniffer.skip=true -Dforbiddenapis.skip=true -Djapicmp.skip=true -Drevapi.skip=true -Dxml.skip=true"
+      TEST_FILTER: ${{ inputs.test-filter }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Build codec-http and its reactor dependencies
+        run: ./mvnw -B -ntp clean install -pl dev-tools,codec-http -am -DskipTests=true -Dmaven.wagon.http.pool=false $GATE_SKIPS
+
+      - name: Test codec-http
+        run: |
+          set -o pipefail
+          FILTER_ARGS=""
+          if [ -n "$TEST_FILTER" ]; then
+            FILTER_ARGS="-Dtest=$TEST_FILTER -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false"
+          fi
+          ./mvnw -B -ntp ${{ matrix.profiles }} install -pl codec-http -Dio.netty.testsuite.badHost=netty.io -Dmaven.wagon.http.pool=false $GATE_SKIPS $FILTER_ARGS 2>&1 | tee build.output
+
+      - name: Checking for detected leak
+        if: ${{ contains(matrix.setup, 'leak') }}
+        run: |
+          if grep -q 'LEAK:' build.output || grep -rqs 'LEAK:' codec-http/target/surefire-reports; then
+            echo "Leak detected, please inspect build log"
+            exit 1
+          else
+            echo "No Leak detected"
+          fi
+
+      - name: Upload codec-http jars
+        if: ${{ matrix.upload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: netty-codec-http-jars
+          path: |
+            codec-http/target/netty-codec-http-4.1.55.Final.jar
+            codec-http/target/netty-codec-http-4.1.55.Final-tests.jar
+          if-no-files-found: error
+
+      - name: Test summary and skipped tests
+        if: ${{ always() }}
+        run: |
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          total = fail = err = skip = 0
+          skipped = {}
+          for f in sorted(glob.glob('codec-http/target/surefire-reports/TEST-*.xml')):
+              r = ET.parse(f).getroot()
+              total += int(r.get('tests', 0)); fail += int(r.get('failures', 0))
+              err += int(r.get('errors', 0)); skip += int(r.get('skipped', 0))
+              for tc in r.iter('testcase'):
+                  s = tc.find('skipped')
+                  if s is not None:
+                      reason = (s.get('message') or (s.text or '').strip().splitlines()[0:1] or ['no message'])
+                      reason = reason if isinstance(reason, str) else reason[0]
+                      skipped.setdefault(reason, []).append(tc.get('classname', '') + '#' + tc.get('name', ''))
+          print('codec-http surefire totals: tests=%d passed=%d failures=%d errors=%d skipped=%d'
+                % (total, total - fail - err - skip, fail, err, skip))
+          for reason, tests in skipped.items():
+              print('SKIPPED (%s): %s' % (reason, ', '.join(tests)))
+          if not skipped:
+              print('No skipped tests.')
+          EOF
