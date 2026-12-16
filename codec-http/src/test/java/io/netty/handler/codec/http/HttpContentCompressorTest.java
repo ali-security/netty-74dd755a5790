@@ -31,6 +31,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.local.LocalAddress;
 import io.netty.channel.local.LocalChannel;
 import io.netty.channel.local.LocalServerChannel;
+import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.DecoderResult;
 import io.netty.handler.codec.EncoderException;
 import io.netty.handler.codec.compression.ZlibWrapper;
@@ -647,6 +648,59 @@ public class HttpContentCompressorTest {
 
         assertThat(ch.readOutbound(), is(nullValue()));
         assertTrue(ch.finishAndReleaseAll());
+    }
+
+    @Test
+    public void testPipelinedRequestsAreBoundedByDefaultMaxPipelineDepth() {
+        EmbeddedChannel ch = new EmbeddedChannel(new HttpContentCompressor());
+        for (int i = 0; i < HttpContentEncoder.DEFAULT_MAX_PIPELINE_DEPTH; i++) {
+            assertTrue(ch.writeInbound(newRequest()));
+        }
+
+        try {
+            ch.writeInbound(newRequest());
+            fail();
+        } catch (DecoderException expected) {
+            // expected
+        }
+
+        ch.finishAndReleaseAll();
+    }
+
+    @Test
+    public void testMaxPipelineDepthIsConfigurable() {
+        EmbeddedChannel ch = new EmbeddedChannel(new HttpContentCompressor(6, 15, 8, 0, 2));
+        assertTrue(ch.writeInbound(newRequest()));
+        assertTrue(ch.writeInbound(newRequest()));
+
+        try {
+            ch.writeInbound(newRequest());
+            fail();
+        } catch (DecoderException expected) {
+            // expected
+        }
+
+        ch.finishAndReleaseAll();
+    }
+
+    @Test
+    public void testPipelineDepthIsReleasedWhenResponsesAreWritten() {
+        EmbeddedChannel ch = new EmbeddedChannel(new HttpContentCompressor(6, 15, 8, 0, 1));
+        for (int i = 0; i < 3; i++) {
+            assertTrue(ch.writeInbound(newRequest()));
+            FullHttpResponse res = new DefaultFullHttpResponse(
+                    HttpVersion.HTTP_1_1, HttpResponseStatus.OK,
+                    Unpooled.copiedBuffer("Hello, World", CharsetUtil.US_ASCII));
+            assertTrue(ch.writeOutbound(res));
+            ch.releaseOutbound();
+            ch.releaseInbound();
+        }
+        ch.finishAndReleaseAll();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testInvalidMaxPipelineDepth() {
+        new HttpContentCompressor(6, 15, 8, 0, 0);
     }
 
     private static FullHttpRequest newRequest() {
