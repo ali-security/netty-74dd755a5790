@@ -123,7 +123,7 @@ public class MultipleContentLengthHeadersTest {
     public void testDanglingComma() {
         String requestStr = "GET /some/path HTTP/1.1\r\n" +
                             "Content-Length: 1,\r\n" +
-                            "Connection: close\n\n" +
+                            "Connection: close\r\n\r\n" +
                             "ab";
         assertThat(channel.writeInbound(Unpooled.copiedBuffer(requestStr, CharsetUtil.US_ASCII)), is(true));
         HttpRequest request = channel.readInbound();

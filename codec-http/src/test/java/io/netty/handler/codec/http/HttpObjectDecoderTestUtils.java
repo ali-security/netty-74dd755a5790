@@ -39,6 +39,19 @@ final class HttpObjectDecoderTestUtils {
     }
 
     /**
+     * Overrides the {@link HttpObjectDecoder#PROP_DEFAULT_STRICT_LINE_PARSING} process-wide default for the given
+     * decoder, so that the lenient (lone LF accepting) line parsing can be tested without changing the system
+     * property.
+     */
+    static void setStrictLineParsing(HttpObjectDecoder decoder, boolean strictLineParsing) throws Exception {
+        Field strictCheck = HttpObjectDecoder.class.getDeclaredField("THROW_INVALID_LINE_SEPARATOR");
+        strictCheck.setAccessible(true);
+        Field field = HttpObjectDecoder.class.getDeclaredField("defaultStrictCRLFCheck");
+        field.setAccessible(true);
+        field.set(decoder, strictLineParsing ? strictCheck.get(null) : null);
+    }
+
+    /**
      * Same as {@link #setUseRfc9112TransferEncoding(HttpObjectDecoder, boolean)} but for the decoder that is
      * wrapped by the given {@link HttpServerCodec}.
      */
